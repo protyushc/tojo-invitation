@@ -349,16 +349,16 @@
       class="top-bar-control music-toggle"
       id="musicToggle"
       type="button"
-      aria-pressed="true"
-      aria-label="Mute background music"
+      aria-pressed="false"
+      aria-label="Play background music"
     >
-      <span id="musicIcon" aria-hidden="true">🔊</span>
+      <span id="musicIcon" aria-hidden="true">🔇</span>
       <span id="musicLabel" lang="en">Music</span>
     </button>
     <a class="top-bar-control replay" href="#top" id="replayTop" lang="en">
       <span aria-hidden="true">↻</span> Replay
     </a>
-    <audio id="bgm" autoplay loop preload="auto">
+    <audio id="bgm" loop preload="metadata">
       <source src="audio/bengali-traditional-bgm.mp3" type="audio/mpeg" />
     </audio>
 
@@ -546,7 +546,7 @@
           }
         }
 
-        // Background music controller (unmuted by default; autoplays immediately or on first gesture)
+        // Background music controller (off by default; tap the Music button to play/pause)
         var bgm = document.getElementById("bgm");
         var musicBtn = document.getElementById("musicToggle");
         var musicIcon = document.getElementById("musicIcon");
@@ -554,11 +554,9 @@
         var musicStatus = document.getElementById("musicStatus");
 
         var TARGET_VOLUME = 0.55;
-        var userWantsMusic = true;
+        var userWantsMusic = false;
         var pausedForVisibility = false;
-        var unlockAttached = false;
 
-        bgm.muted = false;
         bgm.volume = TARGET_VOLUME;
 
         function updateUI(state, announcement) {
@@ -588,41 +586,7 @@
           }
         }
 
-        var gestureEvents = ["pointerdown", "touchstart", "click", "keydown"];
-
-        function removeUnlockListeners() {
-          if (!unlockAttached) return;
-          unlockAttached = false;
-          gestureEvents.forEach(function (evt) {
-            document.removeEventListener(evt, unlockOnGesture, true);
-          });
-        }
-
-        function attachUnlockListeners() {
-          if (unlockAttached || !userWantsMusic) return;
-          unlockAttached = true;
-          gestureEvents.forEach(function (evt) {
-            document.addEventListener(evt, unlockOnGesture, true);
-          });
-        }
-
-        function unlockOnGesture(e) {
-          if (!userWantsMusic) {
-            removeUnlockListeners();
-            return;
-          }
-          // Let the music toggle button handle its own click directly
-          if (e && e.target && musicBtn.contains(e.target)) {
-            return;
-          }
-          if (bgm.paused) {
-            startMusic(true);
-          } else {
-            removeUnlockListeners();
-          }
-        }
-
-        function startMusic(isAutoAttempt) {
+        function startMusic() {
           userWantsMusic = true;
           pausedForVisibility = false;
           bgm.muted = false;
@@ -630,72 +594,52 @@
           if (bgm.error) {
             bgm.load();
           }
-          updateUI("playing");
           var playPromise = bgm.play();
           if (playPromise && typeof playPromise.then === "function") {
-            playPromise
-              .then(function () {
-                removeUnlockListeners();
-              })
-              .catch(function (err) {
-                if (err && err.name === "NotAllowedError") {
-                  // Keep toggle showing unmuted/on while waiting for the first gesture
-                  updateUI("playing");
-                  attachUnlockListeners();
-                } else if (bgm.error) {
-                  removeUnlockListeners();
-                  userWantsMusic = false;
-                  updateUI("error", "Background music could not be loaded.");
-                } else if (!isAutoAttempt) {
-                  userWantsMusic = false;
-                  updateUI("paused", "Background music is paused.");
-                }
-              });
-          } else {
-            removeUnlockListeners();
+            playPromise.catch(function () {
+              userWantsMusic = false;
+              if (bgm.error) {
+                updateUI("error", "Background music could not be loaded.");
+              } else {
+                updateUI("paused", "Background music is paused.");
+              }
+            });
           }
         }
 
         function pauseMusic() {
           userWantsMusic = false;
           pausedForVisibility = false;
-          removeUnlockListeners();
-          bgm.muted = true;
           bgm.pause();
-          updateUI("paused", "Background music muted.");
         }
 
         bgm.addEventListener("playing", function () {
-          removeUnlockListeners();
-          if (userWantsMusic) {
-            updateUI("playing", "Background music playing.");
-          }
+          updateUI("playing", "Background music playing.");
         });
         bgm.addEventListener("waiting", function () {
-          if (!bgm.paused && userWantsMusic) {
+          if (!bgm.paused) {
             updateUI("loading");
           }
         });
         bgm.addEventListener("pause", function () {
-          if (!pausedForVisibility && !userWantsMusic) {
+          if (!pausedForVisibility) {
             updateUI("paused", "Background music paused.");
           }
         });
         bgm.addEventListener("error", function () {
-          removeUnlockListeners();
           userWantsMusic = false;
           updateUI("error", "Background music could not be loaded.");
         });
 
         musicBtn.addEventListener("click", function () {
-          if (userWantsMusic) {
-            pauseMusic();
+          if (bgm.paused) {
+            startMusic();
           } else {
-            startMusic(false);
+            pauseMusic();
           }
         });
 
-        // Pause politely when tab is hidden / phone locked; resume when returning
+        // Pause politely when tab is hidden / phone locked; resume when returning if enabled
         document.addEventListener("visibilitychange", function () {
           if (document.hidden) {
             if (!bgm.paused && userWantsMusic) {
@@ -705,13 +649,22 @@
           } else if (pausedForVisibility && userWantsMusic) {
             pausedForVisibility = false;
             bgm.play().catch(function () {
-              attachUnlockListeners();
+              userWantsMusic = false;
+              updateUI("paused");
             });
           }
         });
 
-        // Start music unmuted immediately on launch (no dialog, no prompt)
-        startMusic(true);
+        // Preload audio after initial page load so first tap starts quickly
+        window.addEventListener(
+          "load",
+          function () {
+            if (bgm.preload !== "auto") {
+              bgm.preload = "auto";
+            }
+          },
+          { once: true },
+        );
       })();
     </script>
   </body>
