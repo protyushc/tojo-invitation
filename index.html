@@ -349,10 +349,10 @@
       class="top-bar-control music-toggle"
       id="musicToggle"
       type="button"
-      aria-pressed="false"
-      aria-label="Play background music"
+      aria-pressed="true"
+      aria-label="Mute background music"
     >
-      <span id="musicIcon" aria-hidden="true">🔇</span>
+      <span id="musicIcon" aria-hidden="true">🔊</span>
       <span id="musicLabel" lang="en">Music</span>
     </button>
     <a class="top-bar-control replay" href="#top" id="replayTop" lang="en">
@@ -546,7 +546,7 @@
           }
         }
 
-        // Background music controller (autoplays immediately; silently retries on first gesture if blocked)
+        // Background music controller (unmuted by default; autoplays immediately or on first gesture)
         var bgm = document.getElementById("bgm");
         var musicBtn = document.getElementById("musicToggle");
         var musicIcon = document.getElementById("musicIcon");
@@ -554,34 +554,12 @@
         var musicStatus = document.getElementById("musicStatus");
 
         var TARGET_VOLUME = 0.55;
-        var fadeTimer = null;
         var userWantsMusic = true;
         var pausedForVisibility = false;
         var unlockAttached = false;
 
-        bgm.volume = 0;
-
-        function clearFade() {
-          if (fadeTimer) {
-            clearInterval(fadeTimer);
-            fadeTimer = null;
-          }
-        }
-
-        function fadeInVolume() {
-          clearFade();
-          var start = bgm.volume;
-          var steps = 16;
-          var current = 0;
-          fadeTimer = setInterval(function () {
-            current++;
-            var next = start + ((TARGET_VOLUME - start) * current) / steps;
-            bgm.volume = Math.min(TARGET_VOLUME, Math.max(0, next));
-            if (current >= steps) {
-              clearFade();
-            }
-          }, 70);
-        }
+        bgm.muted = false;
+        bgm.volume = TARGET_VOLUME;
 
         function updateUI(state, announcement) {
           if (state === "playing") {
@@ -647,32 +625,34 @@
         function startMusic(isAutoAttempt) {
           userWantsMusic = true;
           pausedForVisibility = false;
+          bgm.muted = false;
+          bgm.volume = TARGET_VOLUME;
           if (bgm.error) {
             bgm.load();
           }
+          updateUI("playing");
           var playPromise = bgm.play();
           if (playPromise && typeof playPromise.then === "function") {
             playPromise
               .then(function () {
                 removeUnlockListeners();
-                fadeInVolume();
               })
               .catch(function (err) {
-                clearFade();
                 if (err && err.name === "NotAllowedError") {
-                  updateUI("paused");
+                  // Keep toggle showing unmuted/on while waiting for the first gesture
+                  updateUI("playing");
                   attachUnlockListeners();
                 } else if (bgm.error) {
                   removeUnlockListeners();
                   userWantsMusic = false;
                   updateUI("error", "Background music could not be loaded.");
                 } else if (!isAutoAttempt) {
+                  userWantsMusic = false;
                   updateUI("paused", "Background music is paused.");
                 }
               });
           } else {
             removeUnlockListeners();
-            fadeInVolume();
           }
         }
 
@@ -680,35 +660,38 @@
           userWantsMusic = false;
           pausedForVisibility = false;
           removeUnlockListeners();
-          clearFade();
+          bgm.muted = true;
           bgm.pause();
+          updateUI("paused", "Background music muted.");
         }
 
         bgm.addEventListener("playing", function () {
           removeUnlockListeners();
-          updateUI("playing", "Background music playing.");
+          if (userWantsMusic) {
+            updateUI("playing", "Background music playing.");
+          }
         });
         bgm.addEventListener("waiting", function () {
-          if (!bgm.paused) {
+          if (!bgm.paused && userWantsMusic) {
             updateUI("loading");
           }
         });
         bgm.addEventListener("pause", function () {
-          clearFade();
-          updateUI("paused", "Background music paused.");
+          if (!pausedForVisibility && !userWantsMusic) {
+            updateUI("paused", "Background music paused.");
+          }
         });
         bgm.addEventListener("error", function () {
           removeUnlockListeners();
-          clearFade();
           userWantsMusic = false;
           updateUI("error", "Background music could not be loaded.");
         });
 
         musicBtn.addEventListener("click", function () {
-          if (bgm.paused) {
-            startMusic(false);
-          } else {
+          if (userWantsMusic) {
             pauseMusic();
+          } else {
+            startMusic(false);
           }
         });
 
@@ -717,22 +700,17 @@
           if (document.hidden) {
             if (!bgm.paused && userWantsMusic) {
               pausedForVisibility = true;
-              clearFade();
               bgm.pause();
             }
           } else if (pausedForVisibility && userWantsMusic) {
             pausedForVisibility = false;
-            bgm
-              .play()
-              .then(fadeInVolume)
-              .catch(function () {
-                updateUI("paused");
-                attachUnlockListeners();
-              });
+            bgm.play().catch(function () {
+              attachUnlockListeners();
+            });
           }
         });
 
-        // Start music immediately on launch (no dialog, no prompt)
+        // Start music unmuted immediately on launch (no dialog, no prompt)
         startMusic(true);
       })();
     </script>
